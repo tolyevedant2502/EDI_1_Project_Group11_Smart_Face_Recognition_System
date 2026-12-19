@@ -1,5 +1,5 @@
 """
-Phase 5: Match / No Match / Uncertain logic
+Match / No Match / Uncertain logic
 
 Takes a face embedding (e.g. 512-d ArcFace vector from Phase 4) and compares it
 with the registered people in the database (Phase 3). Returns one of:
@@ -104,3 +104,4 @@ if __name__ == "__main__":
         print(f"{label:22s} -> {r.decision:10s} "
               f"(closest: {r.best_name}, score {r.best_score:.2f})")
         print(f"{'':22s}    {r.reason}\n")
+        
