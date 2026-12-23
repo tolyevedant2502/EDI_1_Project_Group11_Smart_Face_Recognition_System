@@ -1,5 +1,8 @@
-import tkinter as tk
-from tkinter import messagebox
+try:
+    import tkinter as tk
+    from tkinter import messagebox
+except ImportError:
+    tk = messagebox = None
 
 import cv2
 
@@ -7,6 +10,8 @@ WINDOW_NAME = "Smart Face Camera"
 
 
 def ask_webcam_consent() -> bool:
+    if tk is None:
+        return False
     root = None
     try:
         root = tk.Tk()
@@ -69,6 +74,12 @@ def create_face_detector():
 
 def detect_faces(detector, detector_type, frame):
     del detector_type
+    if frame is None or not hasattr(frame, "shape") or frame.size == 0:
+        raise ValueError("A non-empty camera frame is required for face detection.")
+    if frame.ndim != 3 or frame.shape[2] not in (3, 4):
+        raise ValueError("Face detection expects a BGR or BGRA image.")
+    if frame.shape[2] == 4:
+        frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     faces = detector.detectMultiScale(
         gray,

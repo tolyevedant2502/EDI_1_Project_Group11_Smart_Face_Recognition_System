@@ -1,11 +1,16 @@
-import tkinter as tk
-from tkinter import messagebox
+try:
+    import tkinter as tk
+    from tkinter import messagebox
+except ImportError:
+    tk = messagebox = None
 
 import cv2
 
 WINDOW_NAME = "Smart Image Quality Assessment"
 
 def ask_webcam_consent() -> bool:
+    if tk is None:
+        return False
     root = None
     try:
         root = tk.Tk()
@@ -191,3 +196,18 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+def assess(frame, bbox, face=None):
+    """Browser-compatible quality assessment using the existing XAI checks."""
+    from types import SimpleNamespace
+    from explanable_ai import assess_face_quality
+    x, y, w, h = map(int, bbox)
+    candidate = face if face is not None else SimpleNamespace(bbox=(x,y,x+w,y+h))
+    report = assess_face_quality(frame, candidate)
+    x1, y1, x2, y2 = map(int, candidate.bbox)
+    gray = cv2.cvtColor(frame[max(0,y1):max(0,y2),max(0,x1):max(0,x2)], cv2.COLOR_BGR2GRAY) if x2>x1 and y2>y1 and frame[max(0,y1):max(0,y2),max(0,x1):max(0,x2)].size else None
+    if gray is not None and gray.size:
+        import numpy as np
+        report.details["contrast"] = round(float(gray.std()), 2)
+        report.details["noise_proxy"] = round(float(np.abs(gray.astype(float)-cv2.medianBlur(gray,3).astype(float)).mean()), 2)
+    return report

@@ -1,1 +1,12 @@
-
+streamlit>=1.50,<2
+numpy>=1.26,<2
+opencv-python==4.11.0.86
+--only-binary=insightface
+insightface==1.0.1
+onnxruntime>=1.18,<2
+deepface==0.0.95
+tensorflow==2.19.1
+tf-keras==2.19.0
+Pillow>=10,<13
+pyarrow==18.1.0
+torch==2.6.0

@@ -33,7 +33,12 @@ class MatchResult:
 def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
     a = np.asarray(a, dtype=np.float32).ravel()
     b = np.asarray(b, dtype=np.float32).ravel()
-    return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
+    if a.shape != b.shape or not a.size or not np.isfinite(a).all() or not np.isfinite(b).all():
+        raise ValueError("Invalid or incompatible embeddings.")
+    denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+    if denom <= 1e-12:
+        raise ValueError("Zero-length embedding.")
+    return float(np.clip(np.dot(a, b) / denom, -1, 1))
 
 
 def score_against_database(probe: np.ndarray, database: dict) -> dict:
@@ -45,32 +50,48 @@ def score_against_database(probe: np.ndarray, database: dict) -> dict:
     for name, embeddings in database.items():
         if isinstance(embeddings, np.ndarray) and embeddings.ndim == 1:
             embeddings = [embeddings]
-        scores[name] = max(cosine_similarity(probe, e) for e in embeddings)
+        if embeddings is None:
+            continue
+        valid_scores = []
+        for embedding in embeddings:
+            try:
+                valid_scores.append(cosine_similarity(probe, embedding))
+            except ValueError:
+                continue
+        if valid_scores:
+            scores[name] = max(valid_scores)
     return scores
 
 
-def decide(probe: np.ndarray, database: dict) -> MatchResult:
+def decide(probe: np.ndarray, database: dict, match_threshold=MATCH_THRESHOLD, no_match_threshold=NO_MATCH_THRESHOLD, min_margin=MIN_MARGIN) -> MatchResult:
+    if not -1 <= no_match_threshold < match_threshold <= 1 or not 0 <= min_margin <= 2:
+        raise ValueError("Invalid matching thresholds.")
     if not database:
         return MatchResult("NO MATCH", None, 0.0, 0.0, "Database is empty.")
 
     scores = score_against_database(probe, database)
+    if not scores:
+        return MatchResult(
+            "NO MATCH", None, 0.0, 0.0,
+            "No valid registered embeddings are available.",
+        )
     ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
 
     best_name, best = ranked[0]
     second = ranked[1][1] if len(ranked) > 1 else 0.0
 
-    if best < NO_MATCH_THRESHOLD:
+    if best < no_match_threshold:
         return MatchResult(
             "NO MATCH", best_name, best, second,
-            f"Best score {best:.2f} is below {NO_MATCH_THRESHOLD}.")
+            f"Best score {best:.2f} is below {no_match_threshold}.")
 
-    if best < MATCH_THRESHOLD:
+    if best < match_threshold:
         return MatchResult(
             "UNCERTAIN", best_name, best, second,
-            f"Best score {best:.2f} is between {NO_MATCH_THRESHOLD} and "
-            f"{MATCH_THRESHOLD}. Try better lighting or a clearer face.")
+            f"Best score {best:.2f} is between {no_match_threshold} and "
+            f"{match_threshold}. Try better lighting or a clearer face.")
 
-    if (best - second) < MIN_MARGIN:
+    if len(ranked) > 1 and (best - second) < min_margin:
         return MatchResult(
             "UNCERTAIN", best_name, best, second,
             f"Score {best:.2f} is high, but the 2nd closest person scored "
@@ -78,7 +99,7 @@ def decide(probe: np.ndarray, database: dict) -> MatchResult:
 
     return MatchResult(
         "MATCH", best_name, best, second,
-        f"Score {best:.2f} >= {MATCH_THRESHOLD} with a clear margin over "
+        f"Score {best:.2f} >= {match_threshold} with a clear margin over "
         f"the next person ({second:.2f}).")
 
 

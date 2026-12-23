@@ -1,8 +1,91 @@
-import tkinter as tk
-from tkinter import messagebox
+try:
+    import tkinter as tk
+    from tkinter import messagebox
+except ImportError:
+    tk = messagebox = None
 
 import cv2
-from deepface import DeepFace
+import os
+from pathlib import Path
+import sys
+from functools import lru_cache
+from threading import RLock
+
+_MODEL_LOCK = RLock()
+_DLL_HANDLES = []
+
+
+def _prepare_tensorflow_dll_search_path() -> None:
+    """Make TensorFlow's native DLLs discoverable on Windows.
+
+    This is harmless on regular virtual environments and is required by
+    embeddable/project-local Python distributions, where Windows does not
+    automatically search installed package directories for dependent DLLs.
+    """
+    if sys.platform != "win32":
+        return
+
+    candidates = {Path(sys.prefix), Path(__file__).resolve().parent}
+    for entry in sys.path:
+        if not entry:
+            continue
+        try:
+            root = Path(entry).resolve()
+        except OSError:
+            continue
+        candidates.update(
+            (
+                root,
+                root / "tensorflow",
+                root / "tensorflow" / "python",
+                root.parent.parent / "Scripts",
+            )
+        )
+
+    for candidate in candidates:
+        if candidate.is_dir():
+            try:
+                _DLL_HANDLES.append(os.add_dll_directory(str(candidate)))
+            except OSError:
+                pass
+
+@lru_cache(maxsize=1)
+def load_spoofing_model():
+    _prepare_tensorflow_dll_search_path()
+    # Import TensorFlow before DeepFace. On Windows this lets the native
+    # runtime resolve its DLLs before DeepFace imports optional backends.
+    import tensorflow  # noqa: F401
+    from deepface import DeepFace
+    return DeepFace.build_model("Fasnet", task="spoofing")
+
+def evaluate(frame, bbox):
+    """Use the same detected face rectangle in the original BGR frame."""
+    if frame is None or not hasattr(frame, "shape") or frame.size == 0:
+        raise ValueError("A non-empty camera frame is required for anti-spoofing.")
+    if frame.ndim != 3 or frame.shape[2] not in (3, 4):
+        raise ValueError("Anti-spoofing expects a BGR or BGRA image.")
+    if frame.shape[2] == 4:
+        frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+    if bbox is None or len(bbox) != 4:
+        raise ValueError("Anti-spoofing requires one face bounding box.")
+    height, width = frame.shape[:2]
+    x, y, box_width, box_height = (int(value) for value in bbox)
+    if box_width <= 0 or box_height <= 0 or x >= width or y >= height:
+        raise ValueError("The face bounding box is outside the camera frame.")
+    x = max(0, min(x, width - 1))
+    y = max(0, min(y, height - 1))
+    box_width = min(box_width, width - x)
+    box_height = min(box_height, height - y)
+    with _MODEL_LOCK:
+        result, score = load_spoofing_model().analyze(
+            img=frame, facial_area=(x, y, box_width, box_height)
+        )
+    if result is None:
+        raise RuntimeError("FasNet returned no decision.")
+    score = float(score)
+    if not 0 <= score <= 1:
+        raise ValueError("Invalid FasNet score.")
+    return bool(result), score
 
 WINDOW_NAME = "Face Anti-Spoofing"
 
@@ -27,6 +110,8 @@ def detect_faces(detector, detector_type, frame):
     return [tuple(int(value) for value in face) for face in faces]
 
 def webcam_consent() -> bool:
+    if tk is None:
+        return False
     try:
         root = tk.Tk()
         root.withdraw()
@@ -92,7 +177,7 @@ def main() -> None:
 
     try:
         detector, detector_type = create_face_detector()
-        spoofing_model = DeepFace.build_model("Fasnet", task="spoofing")
+        spoofing_model = load_spoofing_model()
         camera = cv2.VideoCapture(0)
         if not camera.isOpened():
             camera.release()
